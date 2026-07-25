@@ -6,7 +6,8 @@ import {
   installStep,
   nodeImage,
   PM,
-  prismaSteps,
+  preBuildSteps,
+  prodPruneStep,
   runnerHeader,
   serveModel,
   serverCmd,
@@ -33,8 +34,8 @@ FROM base AS build
 WORKDIR /app
 COPY . .
 ${installStep({ pm, config })}
-${buildEnvLines(app)}${prismaSteps(app, pm)}RUN ${pm.run} nx build ${project}${productionFlag}
-`;
+${buildEnvLines(app)}${preBuildSteps({ app, pm })}RUN ${pm.run} nx build ${project}${productionFlag}
+${prodPruneStep({ app, pm })}`;
 
   return `${head}\n${runner({ app, config })}\n`;
 }

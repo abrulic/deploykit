@@ -95,6 +95,15 @@ describe("generateDockerfile (Nx, package-based / server model)", () => {
     expect(out).not.toContain("--configuration=production");
   });
 
+  it("prunes devDependencies before the server runner copies the workspace", () => {
+    // This runner does `COPY /app ./`, so pruning the toolchain first keeps it
+    // out of the runtime image. Runs after the build + prisma generate.
+    expect(out).toContain("RUN pnpm prune --prod");
+    expect(out.indexOf("nx build storefront-app")).toBeLessThan(
+      out.indexOf("pnpm prune --prod"),
+    );
+  });
+
   it("neutralizes the prepare hook and generates the Prisma client", () => {
     const withEnv = generateDockerfile({
       name: "storefront-app",

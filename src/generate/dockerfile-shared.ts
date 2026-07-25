@@ -1,5 +1,6 @@
 import type {
   AppConfig,
+  BuildStep,
   DeploykitConfig,
   PackageManager,
   ServeModel,
@@ -26,6 +27,14 @@ export interface PmCommands {
   cacheId: string;
   cacheDir: string;
   cacheFlag?: string;
+  /**
+   * Command that drops devDependencies from the existing install *in place* —
+   * used to slim a generic server app's runtime image before it copies the built
+   * workspace. It must prune, not reinstall: a reinstall would wipe build-time
+   * artifacts already in node_modules (the generated Prisma client). `undefined`
+   * for managers without such a command (yarn/bun), so their output is unchanged.
+   */
+  prodPrune?: string;
 }
 
 export const PM: Record<PackageManager, PmCommands> = {
@@ -36,6 +45,7 @@ export const PM: Record<PackageManager, PmCommands> = {
     install: "pnpm install --frozen-lockfile",
     cacheId: "pnpm",
     cacheDir: "/pnpm/store",
+    prodPrune: "pnpm prune --prod",
   },
   npm: {
     run: "npx",
@@ -44,6 +54,7 @@ export const PM: Record<PackageManager, PmCommands> = {
     install: "npm ci",
     cacheId: "npm",
     cacheDir: "/root/.npm",
+    prodPrune: "npm prune --omit=dev",
   },
   yarn: {
     run: "yarn",
@@ -119,6 +130,30 @@ export const installStep = ({
   `RUN --mount=type=cache,id=${pm.cacheId},target=${pm.cacheDir} ${installLine(pm, config)}`;
 
 /**
+ * After the build, drop devDependencies so a generic *server* runner doesn't
+ * ship the toolchain (vite, typescript, …) in its runtime image — that runner
+ * copies the whole built workspace, node_modules and all. Runs after the build
+ * (and any `prisma generate`), and prunes rather than reinstalls, so the built
+ * output and the generated Prisma client survive.
+ *
+ * Empty for the paths that don't copy node_modules — Next (standalone output)
+ * and static apps (built files only) — and for yarn/bun, which lack a safe
+ * in-place prune, so all of those stay byte-for-byte unchanged.
+ */
+export const prodPruneStep = ({
+  app,
+  pm,
+}: {
+  app: AppConfig;
+  pm: PmCommands;
+}) => {
+  const generalServer =
+    app.framework !== "next" && serveModel(app) === "server";
+  if (!generalServer || !pm.prodPrune) return "";
+  return `# Drop devDependencies so the runner ships prod deps only.\nRUN ${pm.prodPrune}\n`;
+};
+
+/**
  * ARG/ENV lines for the app's build-time vars (NEXT_PUBLIC_*, VITE_*, and all
  * vars of a static app). Declared in the build stage so `--build-arg` values
  * from CI are visible to the framework build and baked into the bundle —
@@ -130,22 +165,40 @@ export const buildEnvLines = (app: AppConfig): string => {
   return `${names.map((n) => `ARG ${n}\nENV ${n}=$${n}`).join("\n")}\n`;
 };
 
+/** Render one build-stage step: `RUN cd <workdir> && <run>`, or `RUN <run>`. */
+const renderBuildStep = (step: BuildStep) =>
+  step.workdir ? `RUN cd ${step.workdir} && ${step.run}` : `RUN ${step.run}`;
+
 /**
- * `prisma generate` lines for every Prisma package in the app's closure. The
- * client isn't generated on install under pnpm 10 / Prisma 7, and workspace
- * packages fail to build without it. A throwaway build-time DATABASE_URL is set
- * because Prisma 7's config/adapters may read it at load (generate never connects).
+ * Build-stage codegen: commands run after install and before the framework
+ * build. Detected Prisma targets and any user-declared `buildSteps` render
+ * through the same path — Prisma is the auto-detected default, not a special
+ * case in the Dockerfile, so a Drizzle/GraphQL/proto generator is a config edit,
+ * not a code change here.
+ *
+ * The Prisma client isn't generated on install under pnpm 10 / Prisma 7 (and
+ * workspace packages fail to build without it), so each target generates before
+ * the build. A throwaway build-time DATABASE_URL is set because Prisma 7's
+ * config/adapters may read it at load (generate never connects). Empty when
+ * there's no codegen, so those apps stay byte-for-byte unchanged.
  */
-export const prismaSteps = (app: AppConfig, pm: PmCommands): string => {
-  const targets = app.prisma ?? [];
-  if (targets.length === 0) return "";
+export const preBuildSteps = ({
+  app,
+  pm,
+}: {
+  app: AppConfig;
+  pm: PmCommands;
+}) => {
   const url = "postgresql://build:build@localhost:5432/build";
-  return `${targets
-    .map((t) => {
-      const schema = t.hasConfig ? "" : ` --schema ./${t.schema}`;
-      return `RUN cd ${t.root} && DATABASE_URL="${url}" ${pm.exec} prisma generate${schema}`;
-    })
-    .join("\n")}\n`;
+  const prismaSteps: BuildStep[] = (app.prisma ?? []).map((t) => ({
+    workdir: t.root,
+    run: `DATABASE_URL="${url}" ${pm.exec} prisma generate${
+      t.hasConfig ? "" : ` --schema ./${t.schema}`
+    }`,
+  }));
+  const steps = [...prismaSteps, ...(app.buildSteps ?? [])];
+  if (steps.length === 0) return "";
+  return `${steps.map(renderBuildStep).join("\n")}\n`;
 };
 
 /**

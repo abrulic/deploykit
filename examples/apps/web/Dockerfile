@@ -25,6 +25,8 @@ ARG VITE_API_URL
 ENV VITE_API_URL=$VITE_API_URL
 RUN cd packages/database && DATABASE_URL="postgresql://build:build@localhost:5432/build" pnpm exec prisma generate --schema ./prisma/schema.prisma
 RUN pnpm turbo run build --filter=@acme/web
+# Drop devDependencies so the runner ships prod deps only.
+RUN pnpm prune --prod
 
 # ── runner ───────────────────────────────────────────────────────────────────
 FROM node:20-slim AS runner

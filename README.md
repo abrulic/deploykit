@@ -302,7 +302,18 @@ deploykit does **not** run migrations — a bad one causes irreversible data los
 
 `[deploy].release_command` is Fly's idiomatic migration hook: it runs once per release, before new machines take traffic. Uncomment it only against a database you own, and make sure the Prisma CLI and schema are present in your runtime image. Note that `deploykit rollback` reverts the **image only** — it does not undo a migration this hook applied, so prefer additive (expand/contract) migrations. Using another tool (Drizzle, Knex, …)? Uncomment and swap the command for its migrate step.
 
-deploykit does handle Prisma **client generation** for you: it isn't generated on install under pnpm 10 / Prisma 7, so the Dockerfile runs `prisma generate` for every Prisma package in an app's dependency closure before the build.
+## Build-time codegen (Prisma & anything else)
+
+Some apps need a codegen step between install and build — a Prisma/Drizzle client, GraphQL or protobuf types. deploykit models this as a generic list of **`buildSteps`**, run in the build stage after install and before the framework build. Nothing is hardcoded to one tool:
+
+```ts
+"buildSteps": [
+  { "run": "pnpm exec drizzle-kit generate", "workdir": "packages/db" },
+  { "run": "pnpm codegen" }
+]
+```
+
+**Prisma is just the auto-detected default.** When deploykit finds a Prisma schema it fills in the right step for you — `prisma generate` for every Prisma package in the app's dependency closure (it isn't generated on install under pnpm 10 / Prisma 7, so it has to run before the build). It's recorded under `prisma` in your config; detected targets render first, then your own `buildSteps`. Nothing forces Prisma — remove the `prisma` block to opt out, or add your own steps for a different stack. deploykit itself pulls in **no** database or ORM dependency; these are just commands it writes into the Dockerfile.
 
 ## Provisioning & opening a PR
 
@@ -321,7 +332,7 @@ By default `init` only writes files. Opt into the side effects:
 
 **App types** — the runner is chosen per app from a `serve` model, not hardcoded per framework:
 
-- **Server** apps (Next, Remix, React Router, Astro-node, or any `node-server`) run their long-running process. The CMD is package-manager-free so it works in the slim runtime image.
+- **Server** apps (Next, Remix, React Router, Astro-node, or any `node-server`) run their long-running process. The CMD is package-manager-free so it works in the slim runtime image. Generic server apps (everything but Next's standalone output) copy the built workspace into the runner, so the build stage runs a `prune --prod` first — the toolchain (vite, typescript, …) is dropped and only production dependencies ship. pnpm and npm prune in place (preserving the generated Prisma client); yarn/bun keep the full copy.
 - **Static** apps (Vite, Astro static, plain static) are served with `serve` (SPA history fallback available via `spa`).
 
 **Deploy target** — Fly.io.

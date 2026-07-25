@@ -6,7 +6,8 @@ import {
   installStep,
   nodeImage,
   PM,
-  prismaSteps,
+  preBuildSteps,
+  prodPruneStep,
   runnerHeader,
   serveModel,
   serverCmd,
@@ -37,8 +38,8 @@ COPY --from=prune /app/out/json/ .
 ${installStep({ pm, config })}
 # Then the pruned source, and build.
 COPY --from=prune /app/out/full/ .
-${buildEnvLines(app)}${prismaSteps(app, pm)}RUN ${pm.run} turbo run build --filter=${filter}
-`;
+${buildEnvLines(app)}${preBuildSteps({ app, pm })}RUN ${pm.run} turbo run build --filter=${filter}
+${prodPruneStep({ app, pm })}`;
 
   return `${head}\n${runner({ app, config })}\n`;
 }

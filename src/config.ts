@@ -44,6 +44,21 @@ export interface PrismaTarget {
   hasConfig: boolean;
 }
 
+/**
+ * A command run in the Docker build stage, after install and before the
+ * framework build — the general form of "codegen my app needs to build". Detected
+ * Prisma targets become build steps automatically; add anything else (Drizzle,
+ * GraphQL/proto codegen, a custom generator) yourself. Runs in the build image,
+ * where the package manager is on PATH; deploykit never provisions a database,
+ * so a step that needs one must not connect (Prisma's `generate` doesn't).
+ */
+export interface BuildStep {
+  /** The command, e.g. `pnpm exec drizzle-kit generate`. */
+  run: string;
+  /** Directory to run it in, relative to the build root. Omitted → the root. */
+  workdir?: string;
+}
+
 export type EnvironmentKind = "preview" | "staging" | "production";
 
 /** When a deploy for a given environment fires. */
@@ -148,9 +163,18 @@ export interface AppConfig {
   spa?: boolean;
   /**
    * Prisma packages in this app's dependency closure whose client must be
-   * generated at build time. Empty/omitted when the app uses no Prisma.
+   * generated at build time. Empty/omitted when the app uses no Prisma —
+   * deploykit detects these and renders them as `buildSteps`; nothing forces
+   * Prisma, and removing this block opts out.
    */
   prisma?: PrismaTarget[];
+  /**
+   * Extra build-stage commands, run after install and before the framework
+   * build — the general form of the Prisma codegen step. Use it for any other
+   * generator (Drizzle, GraphQL/proto codegen). Detected Prisma targets render
+   * first, then these. Omitted → none.
+   */
+  buildSteps?: BuildStep[];
   /** Internal port the server listens on inside the container. */
   port: number;
   /**

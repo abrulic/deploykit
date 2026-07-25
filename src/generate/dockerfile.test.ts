@@ -48,6 +48,21 @@ describe("generateDockerfile", () => {
     );
   });
 
+  it("prunes devDependencies for a generic server app to slim the runtime image", () => {
+    // The server runner copies the whole built workspace, so drop the toolchain.
+    expect(gen("node-server")).toContain("RUN pnpm prune --prod");
+    // Next (standalone) and static (built files only) don't copy node_modules.
+    expect(gen("next")).not.toContain("prune --prod");
+    expect(gen("astro")).not.toContain("prune --prod");
+    // npm prunes too; yarn/bun have no safe in-place prune, so they're unchanged.
+    expect(
+      gen("node-server", { ...sampleConfig, packageManager: "npm" }),
+    ).toContain("RUN npm prune --omit=dev");
+    const bun = gen("node-server", { ...sampleConfig, packageManager: "bun" });
+    expect(bun).not.toContain("prune --prod");
+    expect(bun).not.toContain("prune --omit");
+  });
+
   it("installs bun in the base stage (corepack doesn't provide it)", () => {
     const bunConfig: DeploykitConfig = {
       ...sampleConfig,
@@ -120,6 +135,44 @@ describe("generateDockerfile", () => {
     // prisma generate must land before the build step.
     expect(out.indexOf("prisma generate")).toBeLessThan(
       out.indexOf("turbo run build"),
+    );
+  });
+
+  it("runs generic buildSteps (any codegen, not just Prisma) before the build", () => {
+    const app: AppConfig = {
+      ...appWith("node-server"),
+      buildSteps: [
+        { run: "pnpm exec drizzle-kit generate", workdir: "packages/db" },
+        { run: "pnpm codegen" },
+      ],
+    };
+    const out = generateDockerfile({ name: "app", app, config: sampleConfig });
+    expect(out).toContain(
+      "RUN cd packages/db && pnpm exec drizzle-kit generate",
+    );
+    // No workdir → a bare RUN at the build root.
+    expect(out).toContain("RUN pnpm codegen");
+    expect(out.indexOf("drizzle-kit generate")).toBeLessThan(
+      out.indexOf("turbo run build"),
+    );
+  });
+
+  it("renders detected Prisma and user buildSteps through one path, prisma first", () => {
+    const app: AppConfig = {
+      ...appWith("node-server"),
+      prisma: [
+        {
+          packageName: "@acme/db",
+          root: "packages/db",
+          schema: "prisma/schema.prisma",
+          hasConfig: true,
+        },
+      ],
+      buildSteps: [{ run: "pnpm codegen" }],
+    };
+    const out = generateDockerfile({ name: "app", app, config: sampleConfig });
+    expect(out.indexOf("prisma generate")).toBeLessThan(
+      out.indexOf("pnpm codegen"),
     );
   });
 
