@@ -18,7 +18,7 @@ FROM base AS build
 WORKDIR /app
 # Lockfile + package manifests first for a cacheable install layer.
 COPY --from=prune /app/out/json/ .
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 # Then the pruned source, and build.
 COPY --from=prune /app/out/full/ .
 RUN pnpm turbo run build --filter=@acme/marketing

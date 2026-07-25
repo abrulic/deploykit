@@ -67,7 +67,10 @@ export default defineConfig({
       ],
       "buildEnv": [
         "VITE_API_URL"
-      ]
+      ],
+      "vm": {
+        "memory": "512mb"
+      }
     },
     "marketing": {
       "root": "apps/marketing",
@@ -93,7 +96,10 @@ export default defineConfig({
         }
       },
       "secrets": [],
-      "outputDir": "dist"
+      "outputDir": "dist",
+      "vm": {
+        "memory": "256mb"
+      }
     }
   },
   "namePrefix": "acme",

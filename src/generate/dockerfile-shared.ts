@@ -14,6 +14,18 @@ export interface PmCommands {
   dlx: string;
   /** Frozen install from the lockfile. */
   install: string;
+  /**
+   * BuildKit cache mount for the install layer — the manager's package
+   * store/cache dir, persisted across builds so re-installs skip re-downloading.
+   * `id` namespaces the cache; `dir` is the mount target. `flag`, when set, pins
+   * the manager's cache to `dir` (yarn/bun default it elsewhere); pnpm's store
+   * already lands in `/pnpm` (PNPM_HOME) and npm caches in `/root/.npm`, so they
+   * need none. The `# syntax` directive enables the mount; without BuildKit it's
+   * ignored, not an error.
+   */
+  cacheId: string;
+  cacheDir: string;
+  cacheFlag?: string;
 }
 
 export const PM: Record<PackageManager, PmCommands> = {
@@ -22,24 +34,33 @@ export const PM: Record<PackageManager, PmCommands> = {
     exec: "pnpm exec",
     dlx: "pnpm dlx",
     install: "pnpm install --frozen-lockfile",
+    cacheId: "pnpm",
+    cacheDir: "/pnpm/store",
   },
   npm: {
     run: "npx",
     exec: "npx",
     dlx: "npx --yes",
     install: "npm ci",
+    cacheId: "npm",
+    cacheDir: "/root/.npm",
   },
   yarn: {
     run: "yarn",
     exec: "yarn exec",
     dlx: "yarn dlx",
     install: "yarn install --frozen-lockfile",
+    cacheId: "yarn",
+    cacheDir: "/root/.yarn-cache",
+    cacheFlag: "--cache-folder /root/.yarn-cache",
   },
   bun: {
     run: "bunx",
     exec: "bunx",
     dlx: "bunx",
     install: "bun install",
+    cacheId: "bun",
+    cacheDir: "/root/.bun/install/cache",
   },
 };
 
@@ -47,7 +68,9 @@ export const PM: Record<PackageManager, PmCommands> = {
  * How the runner serves an app. Prefers the detected `serve` field; falls back
  * to the framework for configs generated before that field existed.
  */
-export const serveModel = (app: AppConfig): ServeModel =>
+export const serveModel = (
+  app: Pick<AppConfig, "serve" | "framework">,
+): ServeModel =>
   app.serve ??
   (app.framework === "next" ||
   app.framework === "remix" ||
@@ -67,7 +90,7 @@ export const serveModel = (app: AppConfig): ServeModel =>
  * install instead (`--ignore-scripts`). Prisma generate and the build run as
  * their own steps, so nothing needed at build time depends on those scripts.
  */
-export const installLine = (pm: PmCommands, config: DeploykitConfig) => {
+const installLine = (pm: PmCommands, config: DeploykitConfig) => {
   const env = { ...config.installEnv };
   const ignoreScripts = "LEFTHOOK" in env;
   delete env.LEFTHOOK; // no-op at install time — dropped in favor of --ignore-scripts
@@ -76,8 +99,24 @@ export const installLine = (pm: PmCommands, config: DeploykitConfig) => {
         .map(([k, v]) => `${k}=${v}`)
         .join(" ")} `
     : "";
-  return `${prefix}${pm.install}${ignoreScripts ? " --ignore-scripts" : ""}`;
+  const cacheFlag = pm.cacheFlag ? ` ${pm.cacheFlag}` : "";
+  return `${prefix}${pm.install}${cacheFlag}${ignoreScripts ? " --ignore-scripts" : ""}`;
 };
+
+/**
+ * The workspace install as a `RUN` with a BuildKit cache mount on the package
+ * manager's store/cache, so re-installs reuse already-downloaded packages across
+ * builds — the biggest build-speed lever in a monorepo. The mount needs BuildKit
+ * (enabled by the Dockerfile's `# syntax` directive) and is ignored otherwise.
+ */
+export const installStep = ({
+  pm,
+  config,
+}: {
+  pm: PmCommands;
+  config: DeploykitConfig;
+}) =>
+  `RUN --mount=type=cache,id=${pm.cacheId},target=${pm.cacheDir} ${installLine(pm, config)}`;
 
 /**
  * ARG/ENV lines for the app's build-time vars (NEXT_PUBLIC_*, VITE_*, and all

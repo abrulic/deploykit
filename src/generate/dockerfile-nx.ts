@@ -3,7 +3,7 @@ import {
   baseStage,
   buildEnvLines,
   fileHeader,
-  installLine,
+  installStep,
   nodeImage,
   PM,
   prismaSteps,
@@ -32,7 +32,7 @@ export function nxDockerfile({ app, config }: GenerateAppFileInput) {
 FROM base AS build
 WORKDIR /app
 COPY . .
-RUN ${installLine(pm, config)}
+${installStep({ pm, config })}
 ${buildEnvLines(app)}${prismaSteps(app, pm)}RUN ${pm.run} nx build ${project}${productionFlag}
 `;
 

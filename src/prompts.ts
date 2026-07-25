@@ -19,6 +19,7 @@ import { listFlyOrgs } from "./fly.js";
 import { readCredential, saveCredential } from "./secrets-file.js";
 import { readJson } from "./util/fsx.js";
 import { link, pc } from "./util/log.js";
+import { defaultMemory } from "./vm.js";
 
 /** Custom hostnames keyed by app name → environment. */
 type HostMap = Record<string, Partial<Record<EnvironmentKind, string>>>;
@@ -96,6 +97,9 @@ export async function buildConfig({
   const chosenApps = await pickApps(deployable);
   if (!chosenApps) return cancel();
 
+  const memory = await pickMemory(chosenApps);
+  if (!memory) return cancel();
+
   // --envs picks the environments up front; otherwise ask.
   const envs = opts.envs ?? (await pickEnvironments());
   if (!envs) return cancel();
@@ -119,6 +123,7 @@ export async function buildConfig({
     namePrefix,
     cloudflare: cf.cloudflare,
     hostnames: cf.hostnames,
+    memory,
   });
 }
 
@@ -207,6 +212,34 @@ async function pickApps(deployable: DetectedApp[]) {
   });
   if (p.isCancel(choice)) return null;
   return deployable.filter((a) => choice.includes(a.name));
+}
+
+/**
+ * Fly VM memory per app, pre-filled with the workload-aware suggestion — hit
+ * Enter to accept it, or type another value (e.g. "2gb"). Memory maps directly
+ * to cost and to whether an app OOMs, so it's an explicit choice rather than a
+ * silent default; the CPU stays shared-cpu-1x. Returns a name→memory map, or
+ * null on cancel. (`--yes` skips this and takes the suggestion for every app.)
+ */
+async function pickMemory(
+  apps: DetectedApp[],
+): Promise<Record<string, string> | null> {
+  const memory: Record<string, string> = {};
+  for (const app of apps) {
+    const suggestion = defaultMemory(app);
+    const input = await p.text({
+      message: `Memory for ${pc.bold(app.name)} ${pc.dim(`(${app.framework} · ${app.serve})`)}`,
+      initialValue: suggestion,
+      placeholder: suggestion,
+      validate: (v) =>
+        /^\d+(mb|gb)$/i.test(v.trim())
+          ? undefined
+          : 'A Fly memory size like "512mb", "1024mb" or "2gb".',
+    });
+    if (p.isCancel(input)) return null;
+    memory[app.name] = input.trim().toLowerCase();
+  }
+  return memory;
 }
 
 async function pickEnvironments() {
@@ -505,6 +538,7 @@ function assemble({
   namePrefix = "",
   cloudflare,
   hostnames,
+  memory,
 }: {
   detection: Detection;
   apps: DetectedApp[];
@@ -514,6 +548,8 @@ function assemble({
   namePrefix?: string;
   cloudflare?: CloudflareConfig;
   hostnames?: HostMap;
+  /** Chosen VM memory per app name; unset entries take the workload default. */
+  memory?: Record<string, string>;
 }) {
   const appMap: Record<string, AppConfig> = {};
   for (const a of apps)
@@ -522,6 +558,7 @@ function assemble({
       envs,
       namePrefix,
       hosts: hostnames?.[a.name],
+      memory: memory?.[a.name],
     });
 
   const providerConfig: ProviderConfig = {
@@ -554,11 +591,14 @@ function appConfigFor({
   envs,
   namePrefix,
   hosts,
+  memory,
 }: {
   app: DetectedApp;
   envs: EnvironmentKind[];
   namePrefix: string;
   hosts?: Partial<Record<EnvironmentKind, string>>;
+  /** Chosen VM memory; unset → the workload-aware default. */
+  memory?: string;
 }) {
   // Base of every Fly app name for this app, e.g. "acme-shop-web".
   const base = namePrefix ? `${namePrefix}-${app.name}` : app.name;
@@ -594,6 +634,9 @@ function appConfigFor({
   if (app.spa) config.spa = true;
   if (app.prisma?.length) config.prisma = app.prisma;
   if (app.buildEnv.length) config.buildEnv = app.buildEnv;
+  // Memory is always recorded (an explicit choice, not a silent default), so
+  // regenerating never surprises the user with a resized VM.
+  config.vm = { memory: memory ?? defaultMemory(app) };
   return config;
 }
 
