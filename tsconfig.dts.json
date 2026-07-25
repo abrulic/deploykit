@@ -1,0 +1,16 @@
+{
+  // Emits only `dist/config.d.ts` — the published types behind the package
+  // `exports`. Kept separate from the base config (which is typecheck-only,
+  // `declaration: false`) and run after `tsup` in the `build` script. `tsup`'s
+  // own `dts` can't be used: the TS7 native compiler doesn't expose the
+  // programmatic API rollup-plugin-dts needs. Only `src/config.ts` is emitted;
+  // it has no imports, so a single-file declaration emit is self-contained.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/config.ts"]
+}

@@ -326,7 +326,7 @@ To report a vulnerability, please use [GitHub's private vulnerability reporting]
 ```bash
 pnpm install
 pnpm dev init --dry-run       # run the CLI from source (tsx)
-pnpm build                    # bundle to dist/ (tsup)
+pnpm build                    # bundle to dist/ (tsup) + emit config.d.ts (tsc)
 pnpm test                     # vitest
 pnpm typecheck                # tsc --noEmit
 pnpm lint                     # biome check
