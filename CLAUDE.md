@@ -6,10 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `@alminabrulic/deploykit` — a local-only TypeScript CLI (ESM, Node ≥ 20) that reads a Turbo or Nx monorepo and emits the CI/CD files to deploy it to Fly.io: Dockerfiles, `fly.toml`, a GitHub Actions workflow, `.dockerignore`, `DEPLOYMENTS.md`, and `deploykit.config.ts`. There is no backend, no runtime, and no telemetry — the output is files the user owns.
 
-The package ships **two** tsup ESM builds ([tsup.config.ts](tsup.config.ts) exports an array):
+The `build` script is `tsup && tsc -p tsconfig.dts.json`. tsup ([tsup.config.ts](tsup.config.ts) exports an array) emits the two ESM bundles; `tsc` emits the one `.d.ts`:
 
 - `src/index.ts` → `dist/index.js` — the CLI (`bin`, shebang banner, owns `clean`).
-- `src/config.ts` → `dist/config.js` + `.d.ts` — the library entry behind `package.json` `exports`, because every generated `deploykit.config.ts` opens with `import { defineConfig } from "@alminabrulic/deploykit"`. Without it that import resolves to nothing and the user's config fails to typecheck — which is the entire reason the config is TypeScript instead of JSON.
+- `src/config.ts` → `dist/config.js` (tsup) + `dist/config.d.ts` (tsc, via [tsconfig.dts.json](tsconfig.dts.json)) — the library entry behind `package.json` `exports`, because every generated `deploykit.config.ts` opens with `import { defineConfig } from "@alminabrulic/deploykit"`. Without it that import resolves to nothing and the user's config fails to typecheck — which is the entire reason the config is TypeScript instead of JSON.
+
+The declaration is emitted by `tsc`, not tsup's `dts`, because the TS7 native compiler doesn't expose the classic programmatic API that tsup's `dts` (rollup-plugin-dts) drives — enabling it crashes the build. `config.ts` is self-contained (no imports), so a plain single-file `tsc --emitDeclarationOnly` produces the same bundled declaration. Keeping `config.ts` import-free is therefore load-bearing: an import would split the emit across files and pull that module into the published types.
 
 So [src/config.ts](src/config.ts) is **published public API**: anything exported there ships with types, and any import added to it lands in consumers' dependency graph. Keep it types + `defineConfig` + pure constants. After touching either build or the `exports` map, verify like a consumer, not just with `pnpm build`: `npm pack`, install the tarball in a temp project, then `node -e "import('@alminabrulic/deploykit')"` and `tsc` over a generated config.
 
