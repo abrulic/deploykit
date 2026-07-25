@@ -25,6 +25,9 @@ export type Framework =
 /** How the runner stage serves the app. Decoupled from `Framework`. */
 export type ServeModel = "static" | "server";
 
+/** How Fly counts load for autoscaling / load-balancing (`http_service.concurrency`). */
+export type ConcurrencyType = "requests" | "connections";
+
 /**
  * A workspace package that ships a Prisma schema. Its client isn't generated on
  * install under pnpm 10 / Prisma 7, so the Dockerfile runs `prisma generate`
@@ -157,6 +160,25 @@ export interface AppConfig {
    * (e.g. "/health") for an API whose "/" 404s, or it would wedge the deploy.
    */
   healthCheckPath?: string;
+  /**
+   * Override the runner VM. Omitted → a workload-aware default in fly.toml, all
+   * on shared-cpu-1x: static apps get 256mb, a Next SSR server 1024mb (Next
+   * commonly OOMs at 512mb), other servers 512mb. Set either field to pin it so
+   * `deploykit generate` keeps your sizing.
+   */
+  vm?: { size?: string; memory?: string };
+  /**
+   * Override Fly's `http_service.concurrency` — the thresholds at which Fly
+   * load-balances to and cold-starts another machine. Omitted → a workload-aware
+   * default: servers cap by "requests" (200/250, SSR is CPU-bound), static apps
+   * by "connections" (400/500, cheap to serve many). Fly's own default is a low
+   * connections 20/25.
+   */
+  concurrency?: {
+    type?: ConcurrencyType;
+    softLimit?: number;
+    hardLimit?: number;
+  };
   /** Names of internal workspace packages this app depends on. */
   internalDeps: string[];
   /**

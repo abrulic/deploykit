@@ -3,7 +3,7 @@ import {
   baseStage,
   buildEnvLines,
   fileHeader,
-  installLine,
+  installStep,
   nodeImage,
   PM,
   prismaSteps,
@@ -34,7 +34,7 @@ FROM base AS build
 WORKDIR /app
 # Lockfile + package manifests first for a cacheable install layer.
 COPY --from=prune /app/out/json/ .
-RUN ${installLine(pm, config)}
+${installStep({ pm, config })}
 # Then the pruned source, and build.
 COPY --from=prune /app/out/full/ .
 ${buildEnvLines(app)}${prismaSteps(app, pm)}RUN ${pm.run} turbo run build --filter=${filter}

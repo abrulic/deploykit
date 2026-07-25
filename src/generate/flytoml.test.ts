@@ -92,4 +92,59 @@ describe("generateFlyToml", () => {
     expect(withCfg).toContain("migrate deploy)");
     expect(withCfg).not.toContain("--schema");
   });
+
+  it("sizes the VM by workload: Next SSR gets more memory than a static app", () => {
+    // sampleWebApp is Next (server) → 1024mb, since Next commonly OOMs at 512.
+    expect(toml).toContain('size = "shared-cpu-1x"');
+    expect(toml).toContain('memory = "1024mb"');
+
+    const staticApp = generateFlyToml({
+      name: "site",
+      app: { ...sampleWebApp, framework: "astro", serve: "static" },
+      config: sampleConfig,
+    });
+    expect(staticApp).toContain('memory = "256mb"');
+
+    const nodeServer = generateFlyToml({
+      name: "api",
+      app: { ...sampleWebApp, framework: "node-server" },
+      config: sampleConfig,
+    });
+    expect(nodeServer).toContain('memory = "512mb"');
+  });
+
+  it("emits a workload-aware http_service.concurrency block", () => {
+    // A server caps by requests; a static app by connections.
+    expect(toml).toContain("[http_service.concurrency]");
+    expect(toml).toContain('type = "requests"');
+    expect(toml).toContain("soft_limit = 200");
+    expect(toml).toContain("hard_limit = 250");
+
+    const staticApp = generateFlyToml({
+      name: "site",
+      app: { ...sampleWebApp, framework: "astro", serve: "static" },
+      config: sampleConfig,
+    });
+    expect(staticApp).toContain('type = "connections"');
+    expect(staticApp).toContain("soft_limit = 400");
+    expect(staticApp).toContain("hard_limit = 500");
+  });
+
+  it("lets the config override VM size and concurrency", () => {
+    const custom = generateFlyToml({
+      name: "web",
+      app: {
+        ...sampleWebApp,
+        vm: { size: "performance-2x", memory: "4096mb" },
+        concurrency: { type: "connections", softLimit: 1000, hardLimit: 1200 },
+      },
+      config: sampleConfig,
+    });
+    expect(custom).toContain('size = "performance-2x"');
+    expect(custom).toContain('memory = "4096mb"');
+    expect(custom).not.toContain('memory = "1024mb"');
+    expect(custom).toContain('type = "connections"');
+    expect(custom).toContain("soft_limit = 1000");
+    expect(custom).toContain("hard_limit = 1200");
+  });
 });

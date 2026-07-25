@@ -23,6 +23,16 @@ primary_region = "iad"
   min_machines_running = 0
   processes = ["app"]
 
+  # Concurrency: the thresholds at which Fly load-balances to and cold-starts
+  # another machine. Fly's default is a low 20/25; this baseline is workload-
+  # aware — a server caps by requests (SSR is CPU-bound), a static app by
+  # connections (cheap to serve many). Tune to real traffic, or override via
+  # `concurrency` in deploykit.config.ts.
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
   # Health check: Fly waits for this to pass before shifting traffic to a new
   # release, and keeps the old machines running if it fails — auto-rollback on a
   # bad deploy. If "/" 404s (e.g. an API with no root route), point
@@ -36,6 +46,9 @@ primary_region = "iad"
     timeout = "5s"
     grace_period = "30s"
 
+# VM: workload-aware default (static 256mb · Next SSR 1024mb · other servers
+# 512mb, all shared-cpu-1x). Override with `vm` in deploykit.config.ts so
+# `deploykit generate` keeps your sizing.
 [[vm]]
   size = "shared-cpu-1x"
   memory = "512mb"

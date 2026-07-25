@@ -171,6 +171,23 @@ describe("buildConfig (non-interactive)", () => {
     expect(config?.apps.web?.secrets).toEqual(["DATABASE_URL"]);
     expect(config?.apps.web?.buildEnv).toEqual(["NEXT_PUBLIC_API_URL"]);
   });
+
+  it("records workload-aware VM memory per app (--yes takes the suggestion)", async () => {
+    // web is Next/server → 1024mb; a static app → 256mb.
+    const withStatic: Detection = {
+      ...detection,
+      apps: [
+        app,
+        { ...app, name: "site", framework: "astro", serve: "static" },
+      ],
+    };
+    const config = await buildConfig({
+      detection: withStatic,
+      opts: { ...baseOpts, org: "acme" },
+    });
+    expect(config?.apps.web?.vm).toEqual({ memory: "1024mb" });
+    expect(config?.apps.site?.vm).toEqual({ memory: "256mb" });
+  });
 });
 
 describe("name prefix derivation", () => {

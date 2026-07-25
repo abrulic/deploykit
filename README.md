@@ -170,6 +170,7 @@ export default defineConfig({
       "serve": "server",
       "port": 3000,
       "healthCheckPath": "/",
+      "vm": { "memory": "512mb" },       // asked at init; edit to resize the VM
       "internalDeps": ["@acme/ui", "@acme/database"],
       "secrets": ["DATABASE_URL", "SESSION_SECRET"],   // runtime env vars
       "buildEnv": ["VITE_API_URL"],                    // baked in at build time
@@ -225,6 +226,24 @@ Every generated `fly.toml` includes an HTTP health check:
 ```
 
 Fly waits for this check to pass before shifting traffic to a new release, and **keeps the old machines running if it fails** — so a bad deploy rolls itself back. If your app's `/` returns a 404 (e.g. an API with no root route), set `healthCheckPath` for that app in `deploykit.config.ts` to a lightweight endpoint like `/health`, or the deploy would wedge.
+
+## VM sizing, concurrency & build cache
+
+deploykit shapes these per app from the workload rather than hardcoding one size for everything:
+
+- **VM memory** — because memory maps directly to cost and to whether an app OOMs, `deploykit init` **asks per app**, pre-filled with a workload-aware suggestion (static `256mb`, Next SSR `1024mb` — Next commonly OOMs at 512mb — other servers `512mb`). Hit Enter to accept, or type another value like `2gb`. Your choice is recorded in the config, so regeneration never resizes the VM under you. `--yes` takes the suggestion for every app; CPU stays `shared-cpu-1x`.
+- **Concurrency** — the thresholds at which Fly load-balances to and cold-starts another machine. Fly's own default is a low `20/25`; deploykit emits a workload-aware `[http_service.concurrency]` instead — servers cap by `requests` (SSR is CPU-bound), static apps by `connections` (cheap to serve many).
+- **Build cache** — every generated Dockerfile mounts a per-manager BuildKit cache on the install layer (`RUN --mount=type=cache …`), so re-installs reuse already-downloaded packages across builds. The `# syntax=docker/dockerfile:1` directive that enables it is always emitted; without BuildKit the mount is ignored, not an error.
+
+These are starting points — the right numbers come from real traffic. Override memory, CPU or concurrency per app in `deploykit.config.ts` (regeneration keeps your values):
+
+```ts
+"web": {
+  // …
+  "vm": { "size": "shared-cpu-2x", "memory": "2048mb" },
+  "concurrency": { "type": "requests", "softLimit": 300, "hardLimit": 400 }
+}
+```
 
 ## Rolling back a release
 

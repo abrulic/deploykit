@@ -30,7 +30,22 @@ describe("generateDockerfile", () => {
     };
     expect(gen("next", npmConfig)).toContain("npx --yes turbo prune");
     // Frozen install from the lockfile — `npm install` may rewrite it.
-    expect(gen("next", npmConfig)).toContain("RUN npm ci");
+    expect(gen("next", npmConfig)).toContain(
+      "RUN --mount=type=cache,id=npm,target=/root/.npm npm ci",
+    );
+  });
+
+  it("mounts a per-manager BuildKit cache on the install layer", () => {
+    // The `# syntax` directive that enables the mount is always emitted.
+    expect(gen("next")).toContain("# syntax=docker/dockerfile:1");
+    expect(gen("next")).toContain(
+      "RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile",
+    );
+    const yarn = gen("next", { ...sampleConfig, packageManager: "yarn" });
+    // yarn defaults its cache elsewhere, so the target is pinned with a flag.
+    expect(yarn).toContain(
+      "RUN --mount=type=cache,id=yarn,target=/root/.yarn-cache yarn install --frozen-lockfile --cache-folder /root/.yarn-cache",
+    );
   });
 
   it("installs bun in the base stage (corepack doesn't provide it)", () => {
@@ -40,10 +55,12 @@ describe("generateDockerfile", () => {
     };
     const out = gen("next", bunConfig);
     expect(out).toContain("RUN npm install -g bun");
-    expect(out).toContain("RUN bun install");
+    expect(out).toContain(
+      "RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache bun install",
+    );
     // bun must be installed before the workspace install runs.
     expect(out.indexOf("npm install -g bun")).toBeLessThan(
-      out.indexOf("RUN bun install"),
+      out.indexOf("bun install"),
     );
   });
 
@@ -94,7 +111,7 @@ describe("generateDockerfile", () => {
     // Lefthook's `prepare` hook can't be neutralized by LEFTHOOK=0 (it shells
     // out to git first), so lifecycle scripts are skipped on the install.
     expect(out).toContain(
-      "RUN pnpm install --frozen-lockfile --ignore-scripts",
+      "RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --ignore-scripts",
     );
     // No prisma.config → the --schema flag is present.
     expect(out).toContain(
@@ -116,7 +133,9 @@ describe("generateDockerfile", () => {
       app: appWith("node-server"),
       config,
     });
-    expect(out).toContain("RUN HUSKY=0 pnpm install --frozen-lockfile");
+    expect(out).toContain(
+      "RUN --mount=type=cache,id=pnpm,target=/pnpm/store HUSKY=0 pnpm install --frozen-lockfile",
+    );
     expect(out).not.toContain("--ignore-scripts");
   });
 
